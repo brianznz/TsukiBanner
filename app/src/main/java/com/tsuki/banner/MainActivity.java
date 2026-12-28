@@ -21,12 +21,9 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.FileWriter;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 
 public class MainActivity extends AppCompatActivity {
@@ -71,16 +68,27 @@ public class MainActivity extends AppCompatActivity {
 
         preview = new FrameLayout(this);
         GradientDrawable shade = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF0A9BFF, 0xFF7BE0A0});
+                new int[]{0xFFB5E6EF, 0xFFFFFFFF, 0xFF6FDB84});
         shade.setCornerRadius(dp(16));
         preview.setBackground(shade);
         preview.setClipToOutline(true);
         previewImage = new ImageView(this);
         previewImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
         preview.addView(previewImage, -1, -1);
-        TextView logo = text("XOS", 48, Color.WHITE, true);
-        logo.setShadowLayer(8, 0, 2, 0x88000000);
-        preview.addView(logo, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        LinearLayout center = column();
+        center.setGravity(Gravity.CENTER);
+        center.addView(centered(text("XOS", 56, 0xFF111111, true)));
+        center.addView(centered(text("17.0.0", 13, 0xFF8A9096, false)));
+        TextView update = centered(text("Periksa Pembaruan", 13, 0xFF4FBF73, false));
+        GradientDrawable pill = new GradientDrawable();
+        pill.setCornerRadius(dp(24));
+        pill.setStroke(dp(1), 0xFF4FBF73);
+        update.setBackground(pill);
+        update.setPadding(dp(14), dp(8), dp(14), dp(8));
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
+        pillLp.topMargin = dp(14);
+        center.addView(update, pillLp);
+        preview.addView(center, -1, -1);
         page.addView(preview, new LinearLayout.LayoutParams(-1, dp(220)));
 
         section(page, "Image");
@@ -140,7 +148,7 @@ public class MainActivity extends AppCompatActivity {
         scroll.addView(page);
         bannerPage = scroll;
 
-        TextView info = text("TsukiBanner 2.0\n\nModul LSPosed untuk banner About phone.\n"
+        TextView info = text("TsukiBanner 2.1\n\nModul LSPosed untuk banner About phone.\n"
                 + "Scope: com.android.settings\nButuh akses root.", 16, TEXT, false);
         info.setPadding(dp(22), dp(16), dp(22), 0);
         infoPage = info;
@@ -174,6 +182,12 @@ public class MainActivity extends AppCompatActivity {
         preview.post(this::refresh);
     }
 
+    private TextView centered(TextView t) {
+        t.setGravity(Gravity.CENTER);
+        t.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+        return t;
+    }
+
     private File file(String name) {
         return new File(getFilesDir(), name);
     }
@@ -190,7 +204,7 @@ public class MainActivity extends AppCompatActivity {
         }
         previewImage.setImageDrawable(d);
         int mode = prefs.getInt("mode", Config.HEIGHT_DEFAULT);
-        int h = dp(220);
+        int h = preview.getWidth() * 648 / 984;
         if (mode == Config.HEIGHT_MANUAL) h = dp(prefs.getInt("dp", 220));
         if (mode == Config.HEIGHT_AUTO && d != null && d.getIntrinsicWidth() > 0) {
             h = preview.getWidth() * d.getIntrinsicHeight() / d.getIntrinsicWidth();
@@ -221,37 +235,18 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // Pratinjau diperbarui, lalu semua pengaturan disalin ke folder data Settings
+    // Settings membaca lewat BannerProvider; root hanya dipakai untuk menutup Settings
     private void apply() {
         refresh();
-        status.setText("Menerapkan...");
-        int mode = prefs.getInt("mode", Config.HEIGHT_DEFAULT);
-        int height = prefs.getInt("dp", 220);
+        status.setText("Tersimpan.");
         new Thread(() -> {
             String result;
             try {
-                try (FileWriter w = new FileWriter(file("conf"))) {
-                    w.write(mode + " " + height + "\n");
-                }
-                StringBuilder cmd = new StringBuilder("rm -f " + Config.LIGHT + " " + Config.DARK + " " + Config.CONF);
-                String[][] copies = {{"light", Config.LIGHT}, {"dark", Config.DARK}, {"conf", Config.CONF}};
-                for (String[] c : copies) {
-                    if (!file(c[0]).exists()) continue;
-                    cmd.append(" && cp ").append(file(c[0]).getAbsolutePath()).append(' ').append(c[1])
-                            .append(" && chown 1000:1000 ").append(c[1])
-                            .append(" && chmod 600 ").append(c[1]);
-                }
-                String full = "nsenter -t 1 -m -- sh -c '" + cmd + "' && am force-stop " + Config.TARGET_PACKAGE;
-                Process p = new ProcessBuilder("su", "-c", full).redirectErrorStream(true).start();
-                StringBuilder output = new StringBuilder();
-                try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
-                    String line;
-                    while ((line = r.readLine()) != null) output.append(line).append('\n');
-                }
-                int code = p.waitFor();
-                result = code == 0 ? "Diterapkan. Buka ulang About phone." : "Gagal (kode " + code + "):\n" + output;
+                Process p = new ProcessBuilder("su", "-c", "am force-stop " + Config.TARGET_PACKAGE).start();
+                result = p.waitFor() == 0 ? "Tersimpan. Buka lagi About phone."
+                        : "Tersimpan. Tutup paksa Pengaturan secara manual.";
             } catch (Exception e) {
-                result = "Error: " + e.getMessage();
+                result = "Tersimpan. Tutup paksa Pengaturan secara manual.";
             }
             String message = result;
             runOnUiThread(() -> status.setText(message));

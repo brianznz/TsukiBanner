@@ -15,6 +15,11 @@
             </intent-filter>
         </activity>
 
+        <provider
+            android:name=".BannerProvider"
+            android:authorities="com.tsuki.banner.config"
+            android:exported="true" />
+
         <meta-data
             android:name="xposedmodule"
             android:value="true" />
