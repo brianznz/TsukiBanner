@@ -26,10 +26,10 @@ final class Icon extends Drawable {
         text.setStyle(Paint.Style.FILL);
         text.setTextAlign(Paint.Align.CENTER);
         text.setTypeface(Typeface.DEFAULT_BOLD);
-        setTint(color);
+        applyColor(color);
     }
 
-    void setTint(int color) {
+    void applyColor(int color) {
         stroke.setColor(color);
         fill.setColor(color);
         text.setColor(color);
