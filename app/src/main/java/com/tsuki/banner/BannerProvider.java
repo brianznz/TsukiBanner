@@ -18,6 +18,7 @@ public class BannerProvider extends ContentProvider {
         if (!file.isFile()) throw new FileNotFoundException(name);
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
     }
+
     @Override public Bundle call(String method, String arg, Bundle extras) {
         SharedPreferences p = getContext().getSharedPreferences("banner", 0);
         Bundle b = new Bundle();
@@ -28,8 +29,16 @@ public class BannerProvider extends ContentProvider {
         b.putBoolean("hide_update", p.getBoolean("hide_update", false));
         b.putInt("text_color", p.getInt("text_color", 0));
         b.putBoolean("use_font", p.getBoolean("use_font", false));
+        b.putString("font_sys", p.getString("font_sys", ""));
+        b.putInt("pos", p.getInt("pos", Config.POS_CENTER));
+        b.putInt("scale", p.getInt("scale", 100));
+        b.putBoolean("blur", p.getBoolean("blur", false));
+        b.putInt("trans", p.getInt("trans", Config.TRANS_FADE));
+        b.putBoolean("grad", p.getBoolean("grad", false));
+        b.putInt("grad_end", p.getInt("grad_end", 0xFF83BDF2));
         return b;
     }
+
     @Override public boolean onCreate() { return true; }
     @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }
     @Override public String getType(Uri u) { return null; }
