@@ -8,7 +8,11 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 
 public class MainActivity extends AppCompatActivity {
@@ -30,30 +34,26 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btn_reset).setOnClickListener(v -> resetBanner());
     }
 
-    // Menyalin isi gambar ke file tujuan lewat root (su), lalu restart Settings
+    // Gambar disalin dulu ke cache app, lalu dipindahkan dengan root di mount namespace global
     private void saveBanner(Uri uri) {
         setStatus("Menyimpan...");
         new Thread(() -> {
-            String cmd = "cat > " + Config.BANNER_FILE
-                    + " && chown 1000:1000 " + Config.BANNER_FILE
-                    + " && chmod 600 " + Config.BANNER_FILE
-                    + " && am force-stop " + Config.TARGET_PACKAGE;
-            try (InputStream in = getContentResolver().openInputStream(uri)) {
-                if (in == null) throw new IllegalStateException("gambar tidak bisa dibaca");
-
-                Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
-                try (OutputStream out = p.getOutputStream()) {
+            try {
+                File tmp = new File(getCacheDir(), "banner.tmp");
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     OutputStream out = new FileOutputStream(tmp)) {
+                    if (in == null) throw new IllegalStateException("gambar tidak bisa dibaca");
                     byte[] buf = new byte[8192];
                     int n;
                     while ((n = in.read(buf)) != -1) {
                         out.write(buf, 0, n);
                     }
                 }
-
-                int code = p.waitFor();
-                setStatus(code == 0
-                        ? "Banner tersimpan. Buka ulang About phone."
-                        : "Gagal. Root (su) ditolak atau error " + code);
+                String dest = Config.BANNER_FILE;
+                runRoot("cp " + tmp.getAbsolutePath() + " " + dest
+                        + " && chown 1000:1000 " + dest
+                        + " && chmod 600 " + dest,
+                        "Banner tersimpan. Buka ulang About phone.");
             } catch (Exception e) {
                 setStatus("Error: " + e.getMessage());
             }
@@ -64,16 +64,26 @@ public class MainActivity extends AppCompatActivity {
         setStatus("Mengembalikan default...");
         new Thread(() -> {
             try {
-                Process p = Runtime.getRuntime().exec(new String[]{"su", "-c",
-                        "rm -f " + Config.BANNER_FILE + " && am force-stop " + Config.TARGET_PACKAGE});
-                int code = p.waitFor();
-                setStatus(code == 0
-                        ? "Banner dikembalikan ke default."
-                        : "Gagal reset, error " + code);
+                runRoot("rm -f " + Config.BANNER_FILE, "Banner dikembalikan ke default.");
             } catch (Exception e) {
                 setStatus("Error: " + e.getMessage());
             }
         }).start();
+    }
+
+    // nsenter: folder data app lain tidak terlihat dari namespace app biasa
+    private void runRoot(String command, String success) throws Exception {
+        String full = "nsenter -t 1 -m sh -c '" + command + "' && am force-stop " + Config.TARGET_PACKAGE;
+        Process p = new ProcessBuilder("su", "-c", full).redirectErrorStream(true).start();
+        StringBuilder output = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                output.append(line).append('\n');
+            }
+        }
+        int code = p.waitFor();
+        setStatus(code == 0 ? success : "Gagal (kode " + code + "):\n" + output);
     }
 
     private void setStatus(String msg) {
