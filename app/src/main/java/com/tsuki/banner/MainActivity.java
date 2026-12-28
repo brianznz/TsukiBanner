@@ -1,318 +1,41 @@
 package com.tsuki.banner;
 
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.SeekBar;
-import android.widget.TextView;
-
+import android.widget.*;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
-
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.io.*;
 
 public class MainActivity extends AppCompatActivity {
-
-    private static final int BG = 0xFF0B0E11, CARD = 0xFF171B1F, CHIP = 0xFF2C3A47;
-    private static final int TEXT = 0xFFE6E9ED, SUB = 0xFF8D949C, ACCENT = 0xFFA9C8E8;
-
-    private SharedPreferences prefs;
-    private FrameLayout preview;
-    private ImageView previewImage;
-    private TextView status;
-    private SeekBar seek;
-    private final TextView[] modes = new TextView[3];
-    private View bannerPage, infoPage;
-
-    private final ActivityResultLauncher<String> pickLight = registerForActivityResult(
-            new ActivityResultContracts.GetContent(), uri -> { if (uri != null) save(uri, "light"); });
-    private final ActivityResultLauncher<String> pickDark = registerForActivityResult(
-            new ActivityResultContracts.GetContent(), uri -> { if (uri != null) save(uri, "dark"); });
-
-    @Override
-    protected void onCreate(Bundle state) {
-        super.onCreate(state);
-        prefs = getSharedPreferences("banner", MODE_PRIVATE);
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
-
-        LinearLayout root = column();
-        root.setBackgroundColor(BG);
-
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(18), dp(20), dp(18), dp(12));
-        header.addView(text("TsukiBanner", 28, TEXT, true), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView reload = circle("\u21bb");
-        reload.setOnClickListener(v -> apply());
-        header.addView(reload);
-        root.addView(header);
-
-        LinearLayout page = column();
-        page.setPadding(dp(14), 0, dp(14), dp(16));
-
-        preview = new FrameLayout(this);
-        GradientDrawable shade = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFFB5E6EF, 0xFFFFFFFF, 0xFF6FDB84});
-        shade.setCornerRadius(dp(16));
-        preview.setBackground(shade);
-        preview.setClipToOutline(true);
-        previewImage = new ImageView(this);
-        previewImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        preview.addView(previewImage, -1, -1);
-        LinearLayout center = column();
-        center.setGravity(Gravity.CENTER);
-        center.addView(centered(text("XOS", 56, 0xFF111111, true)));
-        center.addView(centered(text("17.0.0", 13, 0xFF8A9096, false)));
-        TextView update = centered(text("Periksa Pembaruan", 13, 0xFF4FBF73, false));
-        GradientDrawable pill = new GradientDrawable();
-        pill.setCornerRadius(dp(24));
-        pill.setStroke(dp(1), 0xFF4FBF73);
-        update.setBackground(pill);
-        update.setPadding(dp(14), dp(8), dp(14), dp(8));
-        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
-        pillLp.topMargin = dp(14);
-        center.addView(update, pillLp);
-        preview.addView(center, -1, -1);
-        page.addView(preview, new LinearLayout.LayoutParams(-1, dp(220)));
-
-        section(page, "Image");
-        row(page, "+", "Choose image", "Photo, GIF, or WebP", v -> pickLight.launch("image/*"));
-        row(page, "\u2715", "Use default image", "Remove your picture", v -> {
-            file("light").delete();
-            file("dark").delete();
-            apply();
-        });
-        section(page, "Dark mode image");
-        row(page, "+", "Choose dark image", "Used when the system is dark", v -> pickDark.launch("image/*"));
-
-        section(page, "Size and crop");
-        LinearLayout height = card(page);
-        height.addView(text("Banner height", 17, TEXT, false));
-        height.addView(text("Auto follows the image ratio", 14, SUB, false));
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setPadding(0, dp(12), 0, 0);
-        String[] names = {"Auto", "Default", "Manual"};
-        for (int i = 0; i < 3; i++) {
-            final int mode = i;
-            modes[i] = text(names[i], 15, TEXT, false);
-            modes[i].setGravity(Gravity.CENTER);
-            modes[i].setOnClickListener(v -> {
-                prefs.edit().putInt("mode", mode).apply();
-                apply();
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1);
-            lp.setMargins(dp(2), 0, dp(2), 0);
-            buttons.addView(modes[i], lp);
-        }
-        height.addView(buttons);
-        seek = new SeekBar(this);
-        seek.setMax(280);
-        seek.setProgress(prefs.getInt("dp", 220) - 120);
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int p, boolean user) {
-                if (user) {
-                    prefs.edit().putInt("dp", p + 120).apply();
-                    refresh();
-                }
-            }
-
-            public void onStartTrackingTouch(SeekBar s) {
-            }
-
-            public void onStopTrackingTouch(SeekBar s) {
-                apply();
-            }
-        });
-        height.addView(seek);
-
-        status = text("", 14, SUB, false);
-        status.setPadding(dp(8), dp(12), dp(8), 0);
-        page.addView(status);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(page);
-        bannerPage = scroll;
-
-        TextView info = text("TsukiBanner 2.1\n\nModul LSPosed untuk banner About phone.\n"
-                + "Scope: com.android.settings\nButuh akses root.", 16, TEXT, false);
-        info.setPadding(dp(22), dp(16), dp(22), 0);
-        infoPage = info;
-        infoPage.setVisibility(View.GONE);
-
-        root.addView(bannerPage, new LinearLayout.LayoutParams(-1, 0, 1));
-        root.addView(infoPage, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        LinearLayout nav = new LinearLayout(this);
-        nav.setBackground(round(CARD, 30));
-        nav.setPadding(dp(8), dp(8), dp(8), dp(8));
-        TextView home = text("\u2302  Banner", 16, TEXT, true);
-        TextView about = text("\u24d8  Info", 16, TEXT, true);
-        for (TextView tab : new TextView[]{home, about}) {
-            tab.setGravity(Gravity.CENTER);
-            tab.setOnClickListener(v -> {
-                boolean first = v == home;
-                bannerPage.setVisibility(first ? View.VISIBLE : View.GONE);
-                infoPage.setVisibility(first ? View.GONE : View.VISIBLE);
-                home.setBackground(first ? round(CHIP, 24) : null);
-                about.setBackground(first ? null : round(CHIP, 24));
-            });
-            nav.addView(tab, new LinearLayout.LayoutParams(0, dp(48), 1));
-        }
-        home.setBackground(round(CHIP, 24));
-        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(-1, -2);
-        navLp.setMargins(dp(12), dp(6), dp(12), dp(10));
-        root.addView(nav, navLp);
-
-        setContentView(root);
-        preview.post(this::refresh);
-    }
-
-    private TextView centered(TextView t) {
-        t.setGravity(Gravity.CENTER);
-        t.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
-        return t;
-    }
-
-    private File file(String name) {
-        return new File(getFilesDir(), name);
-    }
-
-    private void refresh() {
-        boolean night = (getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        File f = night && file("dark").exists() ? file("dark") : file("light");
-        Drawable d = null;
-        try {
-            if (f.exists()) d = Images.load(f);
-        } catch (Exception e) {
-            status.setText("Gambar tidak bisa dibuka: " + e.getMessage());
-        }
-        previewImage.setImageDrawable(d);
-        int mode = prefs.getInt("mode", Config.HEIGHT_DEFAULT);
-        int h = preview.getWidth() * 648 / 984;
-        if (mode == Config.HEIGHT_MANUAL) h = dp(prefs.getInt("dp", 220));
-        if (mode == Config.HEIGHT_AUTO && d != null && d.getIntrinsicWidth() > 0) {
-            h = preview.getWidth() * d.getIntrinsicHeight() / d.getIntrinsicWidth();
-        }
-        preview.getLayoutParams().height = h;
-        preview.requestLayout();
-        for (int i = 0; i < 3; i++) {
-            modes[i].setBackground(round(i == mode ? ACCENT : CHIP, i == mode ? 22 : 8));
-            modes[i].setTextColor(i == mode ? BG : TEXT);
-        }
-        seek.setVisibility(mode == Config.HEIGHT_MANUAL ? View.VISIBLE : View.GONE);
-    }
-
-    private void save(Uri uri, String name) {
-        try {
-            File tmp = file(name + ".tmp");
-            try (InputStream in = getContentResolver().openInputStream(uri);
-                 OutputStream out = new FileOutputStream(tmp)) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
-            }
-            Images.load(tmp);
-            if (!tmp.renameTo(file(name))) throw new IllegalStateException("gagal menyimpan");
-            apply();
-        } catch (Exception e) {
-            status.setText("Error: " + e.getMessage());
-        }
-    }
-
-    // Settings membaca lewat BannerProvider; root hanya dipakai untuk menutup Settings
-    private void apply() {
-        refresh();
-        status.setText("Tersimpan.");
-        new Thread(() -> {
-            String result;
-            try {
-                Process p = new ProcessBuilder("su", "-c", "am force-stop " + Config.TARGET_PACKAGE).start();
-                result = p.waitFor() == 0 ? "Tersimpan. Buka lagi About phone."
-                        : "Tersimpan. Tutup paksa Pengaturan secara manual.";
-            } catch (Exception e) {
-                result = "Tersimpan. Tutup paksa Pengaturan secara manual.";
-            }
-            String message = result;
-            runOnUiThread(() -> status.setText(message));
-        }).start();
-    }
-
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
-    }
-
-    private GradientDrawable round(int color, int radius) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(radius));
-        return g;
-    }
-
-    private LinearLayout column() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        return l;
-    }
-
-    private TextView text(String s, int size, int color, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
-        return t;
-    }
-
-    private TextView circle(String s) {
-        TextView t = text(s, 22, TEXT, false);
-        t.setGravity(Gravity.CENTER);
-        t.setBackground(round(CHIP, 24));
-        t.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
-        return t;
-    }
-
-    private void section(LinearLayout parent, String title) {
-        TextView t = text(title, 15, ACCENT, true);
-        t.setPadding(dp(8), dp(18), 0, dp(10));
-        parent.addView(t);
-    }
-
-    private LinearLayout card(LinearLayout parent) {
-        LinearLayout c = column();
-        c.setBackground(round(CARD, 22));
-        c.setPadding(dp(16), dp(14), dp(16), dp(14));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(3);
-        parent.addView(c, lp);
-        return c;
-    }
-
-    private void row(LinearLayout parent, String icon, String title, String sub, View.OnClickListener click) {
-        LinearLayout c = card(parent);
-        c.setOrientation(LinearLayout.HORIZONTAL);
-        c.setGravity(Gravity.CENTER_VERTICAL);
-        c.addView(circle(icon));
-        LinearLayout texts = column();
-        texts.setPadding(dp(14), 0, 0, 0);
-        texts.addView(text(title, 17, TEXT, false));
-        texts.addView(text(sub, 14, SUB, false));
-        c.addView(texts);
-        c.setOnClickListener(click);
-    }
+    private static final int BG=0xFF0B0E11,CARD=0xFF171B1F,CHIP=0xFF2C3A47,TEXT=0xFFE6E9ED,SUB=0xFF8D949C,ACCENT=0xFFA9C8E8;
+    private SharedPreferences prefs; private TextView status; private FrameLayout preview; private ImageView previewImage; private TextView[] modes=new TextView[3]; private SeekBar seek;
+    private final ActivityResultLauncher<String> light=registerForActivityResult(new ActivityResultContracts.GetContent(),u->{if(u!=null)save(u,"light");});
+    private final ActivityResultLauncher<String> dark=registerForActivityResult(new ActivityResultContracts.GetContent(),u->{if(u!=null)save(u,"dark");});
+    private final ActivityResultLauncher<String> font=registerForActivityResult(new ActivityResultContracts.GetContent(),u->{if(u!=null)saveFont(u);});
+    @Override protected void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("banner",0);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+        LinearLayout root=col();root.setBackgroundColor(BG);LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(18),dp(18),dp(18),dp(12));header.addView(txt("TsukiBanner",27,TEXT,true),new LinearLayout.LayoutParams(0,-2,1));TextView reload=txt("↻",24,TEXT,true);reload.setOnClickListener(v->apply());header.addView(reload);root.addView(header);
+        LinearLayout page=col();page.setPadding(dp(14),0,dp(14),dp(12));preview=new FrameLayout(this);preview.setBackground(round(0xFFB5E6EF,18));preview.setClipToOutline(true);previewImage=new ImageView(this);previewImage.setScaleType(ImageView.ScaleType.CENTER_CROP);preview.addView(previewImage,-1,-1);LinearLayout sample=col();sample.setGravity(Gravity.CENTER);TextView logo=txt(prefs.getString("custom_title","XOS").isEmpty()?"XOS":prefs.getString("custom_title","XOS"),52,0xFF111111,true);sample.addView(logo);sample.addView(txt("17.0.0",13,0xFF888888,false));sample.addView(txt("Periksa Pembaruan",13,0xFF259B55,false));preview.addView(sample,-1,-1);page.addView(preview,new LinearLayout.LayoutParams(-1,dp(205)));
+        section(page,"BANNER IMAGE");row(page,"＋","Pilih gambar terang","Foto, GIF, atau WebP",v->light.launch("image/*"));row(page,"＋","Pilih gambar dark mode","Gambar saat tema gelap",v->dark.launch("image/*"));row(page,"×","Gunakan gambar bawaan","Hapus gambar kustom",v->{file("light").delete();file("dark").delete();apply();});
+        section(page,"UKURAN BANNER");LinearLayout h=card(page);h.addView(txt("Tinggi banner",16,TEXT,true));LinearLayout choices=new LinearLayout(this);String[] labels={"Auto","Default","Manual"};for(int i=0;i<3;i++){final int m=i;modes[i]=txt(labels[i],14,TEXT,true);modes[i].setGravity(Gravity.CENTER);modes[i].setOnClickListener(v->{prefs.edit().putInt("mode",m).apply();refresh();apply();});choices.addView(modes[i],new LinearLayout.LayoutParams(0,dp(42),1));}h.addView(choices);seek=new SeekBar(this);seek.setMax(280);seek.setProgress(prefs.getInt("dp",220)-120);seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean u){if(u)prefs.edit().putInt("dp",p+120).apply();}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){apply();}});h.addView(seek);
+        section(page,"TEKS BANNER");row(page,"T","Ubah tulisan XOS","Teks custom pada banner",v->editTitle());row(page,"#","Warna tulisan","Pilih warna teks logo",v->chooseColor());row(page,"Aa","Pilih font","TTF / OTF",v->font.launch("font/*"));toggle(page,"Sembunyikan nomor versi","hide_version");toggle(page,"Sembunyikan pembaruan","hide_update");
+        status=txt("Perubahan diterapkan setelah Settings dibuka ulang.",13,SUB,false);status.setPadding(dp(8),dp(12),dp(8),dp(8));page.addView(status);ScrollView scroll=new ScrollView(this);scroll.addView(page);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));TextView footer=txt("TsukiBanner · XOS 17",12,SUB,false);footer.setGravity(Gravity.CENTER);footer.setPadding(0,dp(10),0,dp(14));root.addView(footer);setContentView(root);refresh();}
+    private void editTitle(){EditText e=new EditText(this);e.setSingleLine(true);e.setText(prefs.getString("custom_title",""));e.setHint("Contoh: TsukiOS");new AlertDialog.Builder(this).setTitle("Tulisan banner").setView(e).setNegativeButton("Batal",null).setNeutralButton("Default",(d,w)->{prefs.edit().putString("custom_title","").apply();apply();}).setPositiveButton("Simpan",(d,w)->{prefs.edit().putString("custom_title",e.getText().toString().trim()).apply();apply();}).show();}
+    private void chooseColor(){String[] names={"Putih","Hitam","Biru","Hijau","Merah","Default"};int[] colors={Color.WHITE,Color.BLACK,0xFF4A90E2,0xFF36A66A,0xFFE05252,0};new AlertDialog.Builder(this).setTitle("Warna tulisan").setItems(names,(d,i)->{prefs.edit().putInt("text_color",colors[i]).apply();apply();}).show();}
+    private void toggle(LinearLayout p,String label,String key){LinearLayout c=card(p);c.setOrientation(LinearLayout.HORIZONTAL);c.setGravity(Gravity.CENTER_VERTICAL);TextView t=txt(label,15,TEXT,false);c.addView(t,new LinearLayout.LayoutParams(0,-2,1));Switch s=new Switch(this);s.setChecked(prefs.getBoolean(key,false));s.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(key,on).apply();apply();});c.addView(s);}
+    private void saveFont(Uri u){try(InputStream in=getContentResolver().openInputStream(u);OutputStream out=new FileOutputStream(file("font"))){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);Typeface.createFromFile(file("font"));prefs.edit().putBoolean("use_font",true).apply();apply();}catch(Exception e){status.setText("Font tidak valid: "+e.getMessage());}}
+    private void save(Uri u,String n){try(InputStream in=getContentResolver().openInputStream(u);OutputStream out=new FileOutputStream(file(n))){byte[] b=new byte[8192];int x;while((x=in.read(b))!=-1)out.write(b,0,x);Images.load(file(n));apply();}catch(Exception e){status.setText("Gagal: "+e.getMessage());}}
+    private File file(String n){return new File(getFilesDir(),n);} private void apply(){refresh();status.setText("Tersimpan. Buka ulang halaman About phone.");new Thread(()->{try{new ProcessBuilder("su","-c","am force-stop com.android.settings").start().waitFor();}catch(Exception ignored){} }).start();}
+    private void refresh(){boolean night=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;File f=night&&file("dark").exists()?file("dark"):file("light");try{previewImage.setImageDrawable(f.exists()?Images.load(f):null);}catch(Exception ignored){}int m=prefs.getInt("mode",Config.HEIGHT_DEFAULT);for(int i=0;i<3;i++){modes[i].setBackground(round(i==m?ACCENT:CHIP,18));modes[i].setTextColor(i==m?BG:TEXT);}seek.setVisibility(m==Config.HEIGHT_MANUAL?View.VISIBLE:View.GONE);}
+    private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}private GradientDrawable round(int c,int r){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(r));return d;}private LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}private TextView txt(String s,int z,int c,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(z);t.setTextColor(c);if(bold)t.setTypeface(Typeface.DEFAULT_BOLD);return t;}
+    private void section(LinearLayout p,String s){TextView t=txt(s,12,ACCENT,true);t.setPadding(dp(7),dp(18),0,dp(9));p.addView(t);}private LinearLayout card(LinearLayout p){LinearLayout c=col();c.setBackground(round(CARD,18));c.setPadding(dp(14),dp(12),dp(14),dp(12));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(5);p.addView(c,lp);return c;}
+    private void row(LinearLayout p,String icon,String title,String sub,View.OnClickListener click){LinearLayout c=card(p);c.setOrientation(0);c.setGravity(Gravity.CENTER_VERTICAL);TextView i=txt(icon,20,ACCENT,true);i.setGravity(Gravity.CENTER);c.addView(i,new LinearLayout.LayoutParams(dp(38),dp(42)));LinearLayout labels=col();labels.setPadding(dp(10),0,0,0);labels.addView(txt(title,15,TEXT,true));labels.addView(txt(sub,12,SUB,false));c.addView(labels);c.setOnClickListener(click);}
 }
