@@ -22,124 +22,150 @@ import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 public class BannerHook implements IXposedHookLoadPackage {
+    private static final String TAG = "TsukiBanner: ";
+    private static final String FRAGMENT = "com.transsion.settings.deviceinfo.aboutphone.MyDeviceInfoFragment";
+    private static final String CONTROLLER = "com.transsion.settings.deviceinfo.aboutphone.OsVersionController";
 
     @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
-        if (!Config.TARGET_PACKAGE.equals(lpparam.packageName)) return;
-        // Cara 1: tangkap layout saat dibuat, cari view lewat nama ID
-        XposedBridge.hookAllMethods(LayoutInflater.class, "inflate", new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                if (!(param.getResult() instanceof View)) return;
-                View root = (View) param.getResult();
-                int id = root.getResources().getIdentifier("os_version_bg", "id", Config.TARGET_PACKAGE);
-                View bg = id == 0 ? null : root.findViewById(id);
-                if (bg instanceof ImageView) schedule((ImageView) bg);
-            }
-        });
-        // Cara 2: setelah controller XOS 17 memasang gambar bawaannya
-        Class<?> controller = XposedHelpers.findClassIfExists(
-                "com.transsion.settings.deviceinfo.aboutphone.OsVersionController", lpparam.classLoader);
-        if (controller != null) {
-            XposedBridge.hookAllMethods(controller, "displayPreference", new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    ImageView bg = (ImageView) XposedHelpers.getObjectField(param.thisObject, "mCardBackground");
-                    if (bg != null) schedule(bg);
+    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
+        if (!Config.TARGET_PACKAGE.equals(lp.packageName)) return;
+
+        try {
+            XposedBridge.hookAllMethods(LayoutInflater.class, "inflate", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    Object result = p.getResult();
+                    if (result instanceof View) scanAndSchedule((View) result);
                 }
             });
+        } catch (Throwable t) { log("inflate hook failed: " + t); }
+
+        hookFragment(lp);
+        hookController(lp);
+        log("hooks registered for " + lp.packageName);
+    }
+
+    private static void hookFragment(XC_LoadPackage.LoadPackageParam lp) {
+        Class<?> c = XposedHelpers.findClassIfExists(FRAGMENT, lp.classLoader);
+        if (c == null) { log("fragment class not found: " + FRAGMENT); return; }
+        for (String method : new String[]{"onViewCreated", "onResume"}) {
+            try {
+                XposedBridge.hookAllMethods(c, method, new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        View root = null;
+                        if ("onViewCreated".equals(method) && p.args.length > 0 && p.args[0] instanceof View) {
+                            root = (View) p.args[0];
+                        } else {
+                            try { Object v = XposedHelpers.callMethod(p.thisObject, "getView"); if (v instanceof View) root = (View) v; }
+                            catch (Throwable ignored) { }
+                        }
+                        if (root != null) scanAndSchedule(root);
+                    }
+                });
+                log("hooked fragment method " + method);
+            } catch (Throwable t) { log("cannot hook fragment " + method + ": " + t); }
         }
-        XposedBridge.log("TsukiBanner: hook aktif, controller=" + (controller != null));
     }
 
-    // Dipasang sekarang dan diulang, supaya tidak tertimpa gambar bawaan
-    private static void schedule(ImageView bg) {
-        apply(bg);
-        bg.postDelayed(() -> {
-            apply(bg);
-            if (bg.getParent() instanceof View) dump((View) bg.getParent(), 0);
-        }, 600);
+    private static void hookController(XC_LoadPackage.LoadPackageParam lp) {
+        Class<?> c = XposedHelpers.findClassIfExists(CONTROLLER, lp.classLoader);
+        if (c == null) { log("controller class not found: " + CONTROLLER); return; }
+        try {
+            XposedBridge.hookAllMethods(c, "displayPreference", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    ImageView image = findImageField(p.thisObject);
+                    if (image != null) schedule(image);
+                    else log("controller ran, but no ImageView field found");
+                }
+            });
+            log("controller hook registered");
+        } catch (Throwable t) { log("controller hook failed: " + t); }
     }
 
-    private static void apply(ImageView bg) {
-        Context context = bg.getContext();
-        boolean night = (bg.getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        Drawable d = night ? fetch(context, "dark") : null;
-        if (d == null) d = fetch(context, "light");
-        if (d == null) return;
-        bg.setVisibility(View.VISIBLE);
-        bg.setAlpha(1f);
-        bg.setImageAlpha(255);
-        bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        bg.setImageDrawable(d);
-        applyHeight(bg, d);
-        XposedBridge.log("TsukiBanner: banner diganti");
+    private static ImageView findImageField(Object instance) {
+        for (Class<?> c = instance.getClass(); c != null; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                try {
+                    if (!ImageView.class.isAssignableFrom(f.getType())) continue;
+                    f.setAccessible(true);
+                    Object value = f.get(instance);
+                    if (value instanceof ImageView) return (ImageView) value;
+                } catch (Throwable ignored) { }
+            }
+        }
+        return null;
+    }
+
+    private static void scanAndSchedule(View root) {
+        if (root instanceof ImageView && looksLikeBanner((ImageView) root)) schedule((ImageView) root);
+        if (!(root instanceof ViewGroup)) return;
+        ViewGroup group = (ViewGroup) root;
+        for (int i = 0; i < group.getChildCount(); i++) scanAndSchedule(group.getChildAt(i));
+    }
+
+    private static boolean looksLikeBanner(ImageView view) {
+        try {
+            int id = view.getId();
+            if (id == View.NO_ID) return false;
+            String name = view.getResources().getResourceEntryName(id).toLowerCase();
+            return name.contains("os_version") || name.contains("tran_bg") || name.contains("banner") || name.contains("version_bg");
+        } catch (Throwable ignored) { return false; }
+    }
+
+    private static void schedule(ImageView image) {
+        if (image == null) return;
+        apply(image);
+        image.postDelayed(() -> apply(image), 350);
+        image.postDelayed(() -> apply(image), 1000);
+    }
+
+    private static void apply(ImageView image) {
+        try {
+            Context context = image.getContext();
+            boolean night = (image.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+            Drawable drawable = night ? fetch(context, "dark") : null;
+            if (drawable == null) drawable = fetch(context, "light");
+            if (drawable == null) return;
+            image.setVisibility(View.VISIBLE);
+            image.setAlpha(1f);
+            image.setImageAlpha(255);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setImageDrawable(drawable);
+            applyHeight(image, drawable);
+            log("custom banner applied to " + image.getClass().getName());
+        } catch (Throwable t) { log("apply failed: " + t); }
     }
 
     private static Drawable fetch(Context context, String name) {
         File cache = new File(context.getCacheDir(), "tsuki_" + name);
         try (InputStream in = context.getContentResolver().openInputStream(Uri.parse(Config.PROVIDER + "/" + name));
              OutputStream out = new FileOutputStream(cache)) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
-        } catch (Exception e) {
-            XposedBridge.log("TsukiBanner: " + name + " tidak diambil: " + e);
-            return null;
-        }
-        try {
-            return Images.load(cache);
-        } catch (Exception e) {
-            XposedBridge.log(e);
-            return null;
-        }
+            if (in == null) return null;
+            byte[] buffer = new byte[8192]; int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+        } catch (Throwable t) { log(name + " image read failed: " + t); return null; }
+        try { return Images.load(cache); }
+        catch (Throwable t) { log(name + " decode failed: " + t); return null; }
     }
 
-    private static void applyHeight(ImageView bg, Drawable d) {
-        int mode = Config.HEIGHT_DEFAULT;
-        int dp = 220;
+    private static void applyHeight(ImageView image, Drawable drawable) {
+        int mode = Config.HEIGHT_DEFAULT, dp = 220;
         try {
-            Bundle b = bg.getContext().getContentResolver().call(Uri.parse(Config.PROVIDER), "get", null, null);
-            mode = b.getInt("mode");
-            dp = b.getInt("dp");
-        } catch (Exception e) {
-            XposedBridge.log("TsukiBanner: konfigurasi tidak terbaca: " + e);
-        }
-        int height;
-        if (mode == Config.HEIGHT_MANUAL) {
-            height = Math.round(dp * bg.getResources().getDisplayMetrics().density);
-        } else if (mode == Config.HEIGHT_AUTO && d.getIntrinsicWidth() > 0 && bg.getWidth() > 0) {
-            height = bg.getWidth() * d.getIntrinsicHeight() / d.getIntrinsicWidth();
-        } else {
-            return;
-        }
-        setHeight(bg, height);
-        if (bg.getParent() instanceof View) {
-            View parent = (View) bg.getParent();
-            if (parent.getLayoutParams() != null && parent.getLayoutParams().height > 0) setHeight(parent, height);
-        }
+            Bundle b = image.getContext().getContentResolver().call(Uri.parse(Config.PROVIDER), "get", null, null);
+            if (b != null) { mode = b.getInt("mode", Config.HEIGHT_DEFAULT); dp = b.getInt("dp", 220); }
+        } catch (Throwable t) { log("height config read failed: " + t); }
+        int height = -1;
+        if (mode == Config.HEIGHT_MANUAL) height = Math.round(dp * image.getResources().getDisplayMetrics().density);
+        else if (mode == Config.HEIGHT_AUTO && drawable.getIntrinsicWidth() > 0 && image.getWidth() > 0)
+            height = Math.round(image.getWidth() * (drawable.getIntrinsicHeight() / (float) drawable.getIntrinsicWidth()));
+        if (height <= 0) return;
+        setHeight(image, height);
+        if (image.getParent() instanceof View) setHeight((View) image.getParent(), height);
     }
 
-    private static void setHeight(View v, int height) {
-        ViewGroup.LayoutParams lp = v.getLayoutParams();
-        if (lp == null || lp.height == height) return;
-        lp.height = height;
-        v.setLayoutParams(lp);
+    private static void setHeight(View view, int height) {
+        ViewGroup.LayoutParams lp = view.getLayoutParams();
+        if (lp != null && lp.height != height) { lp.height = height; view.setLayoutParams(lp); }
     }
 
-    // Susunan kartu dicatat ke log untuk diagnosa
-    private static void dump(View v, int depth) {
-        String id = "-";
-        try {
-            if (v.getId() != View.NO_ID) id = v.getResources().getResourceEntryName(v.getId());
-        } catch (Exception ignored) {
-        }
-        XposedBridge.log("TsukiBanner: tree " + depth + " " + v.getClass().getName() + " " + id
-                + " " + v.getWidth() + "x" + v.getHeight() + " vis=" + v.getVisibility());
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) dump(g.getChildAt(i), depth + 1);
-        }
-    }
+    private static void log(String message) { XposedBridge.log(TAG + message); }
 }
